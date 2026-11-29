@@ -1,0 +1,8 @@
+# Jangan commit secret/config/training data
+ai_monitor.db
+config.json
+__pycache__/
+*.pyc
+
+# Render build cache
+ Pipfile.lock

@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: ai-monitor-bot
+    runtime: docker
+    plan: free
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        value: 9181719618:AAEKGG33RLtaQsgO5ObIR4oJ3TFhNL_x1xE
+    buildCommand: pip install -r requirements.txt
+    startCommand: python3 ai_monitor_bot.py 9181719618:AAEKGG33RLtaQsgO5ObIR4oJ3TFhNL_x1xE
+    autoDeploy: true

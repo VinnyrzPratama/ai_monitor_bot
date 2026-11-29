@@ -1,0 +1,7 @@
+{
+  "price_update_interval_min": 2,
+  "alert_min_free_tokens": 500,
+  "alert_price_change_pct": 10.0,
+  "data_source": "demo",
+  "api_url": ""
+}

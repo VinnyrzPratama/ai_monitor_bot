@@ -1,0 +1,9 @@
+{
+  "auto_forward": true,
+  "auto_reply": true,
+  "forward_chat_ids": [
+    6140185881
+  ],
+  "daily_recap": true,
+  "daily_recap_time": "08:00"
+}

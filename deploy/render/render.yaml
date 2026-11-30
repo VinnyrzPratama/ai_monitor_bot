@@ -3,9 +3,19 @@ services:
     name: ai-monitor-bot
     runtime: docker
     plan: free
+    # Blueprint lives in deploy/render/, so paths are relative to repo root.
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
     envVars:
+      # NEVER put the real token here. Set it in Render Dashboard
+      # -> Environment -> Add Environment Variable, as a Secret.
+      # sync: false means Render will prompt for the value and never
+      # store it in git / the blueprint.
       - key: TELEGRAM_BOT_TOKEN
-        value: 9181719618:AAEKGG33RLtaQsgO5ObIR4oJ3TFhNL_x1xE
-    buildCommand: pip install -r requirements.txt
-    startCommand: python3 ai_monitor_bot.py 9181719618:AAEKGG33RLtaQsgO5ObIR4oJ3TFhNL_x1xE
+        sync: false
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      # Render sets PORT and RENDER_EXTERNAL_URL automatically.
+      # RENDER_EXTERNAL_URL is used by the bot's self-ping thread.
     autoDeploy: true

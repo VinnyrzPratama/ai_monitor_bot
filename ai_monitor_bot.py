@@ -14,6 +14,10 @@ admin_user_id = ID Telegram admin (opsional, untuk alert global).
 
 import asyncio
 import json
+import os
+import threading
+import time
+import urllib.request
 import logging
 import random
 import sqlite3
@@ -42,6 +46,71 @@ logging.basicConfig(
     level=logging.INFO,
 )
 logger = logging.getLogger("AIMonitorBot")
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  RENDER FREE KEEP-ALIVE HACK
+#  Render free web services spin down after ~15 min with no INBOUND traffic.
+#  A polling bot only makes OUTBOUND calls, so Render thinks it is idle.
+#  Fix: run a tiny HTTP server on $PORT in a thread. UptimeRobot (free)
+#  pings https://<your-service>.onrender.com/healthz every 5 min, and this
+#  process also self-pings its own public URL every 10 min. Both count as
+#  inbound traffic and reset Render's 15-min idle timer.
+#  No extra dependency: stdlib http.server only.
+# ═══════════════════════════════════════════════════════════════════════════
+
+KEEPALIVE_INTERVAL_SEC = 600  # 10 min, must stay < 900 (15 min idle window)
+
+
+def _start_health_server() -> None:
+    """Serve GET / , /health, /healthz on $PORT in a daemon thread."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - stdlib name
+            if self.path in ("/", "/health", "/healthz"):
+                body = b'{"status":"ok","bot":"ai_monitor_bot"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def log_message(self, *args):  # silence per-request logs
+            pass
+
+    port = int(os.environ.get("PORT", "8080"))
+    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True, name="health-server").start()
+    logger.info(f"Health server listening on 0.0.0.0:{port} (/healthz)")
+
+
+def _start_self_ping() -> None:
+    """Every 10 min, GET our own public /healthz so Render sees inbound traffic."""
+    base = (os.environ.get("RENDER_EXTERNAL_URL") or os.environ.get("KEEPALIVE_URL") or "").rstrip("/")
+    if not base:
+        logger.info("No RENDER_EXTERNAL_URL set; self-ping disabled (UptimeRobot still works).")
+        return
+
+    def _loop():
+        time.sleep(60)  # let the health server come up first
+        while True:
+            try:
+                with urllib.request.urlopen(base + "/healthz", timeout=10) as r:
+                    logger.info(f"Self-ping {base}/healthz -> {r.status}")
+            except Exception as e:
+                logger.warning(f"Self-ping failed: {e}")
+            time.sleep(KEEPALIVE_INTERVAL_SEC)
+
+    threading.Thread(target=_loop, daemon=True, name="self-ping").start()
+
+
+def start_keepalive() -> None:
+    _start_health_server()
+    _start_self_ping()
+
 
 DB_NAME = "ai_monitor.db"
 CONFIG_FILE = Path("config.json")
@@ -434,6 +503,9 @@ class AIMonitorBot:
 
     def _setup_job_queue(self, application: Application) -> None:
         job_queue = application.job_queue
+        if job_queue is None:
+            logger.warning("JobQueue is None (install python-telegram-bot[job-queue]); periodic checks disabled.")
+            return
         job_queue.run_repeating(self._job_periodic_check, interval=self.config.price_update_interval_min * 60)
 
     # ─── Command: start ────────────────────────────────────────────────
@@ -855,18 +927,23 @@ class AIMonitorBot:
 
 
 def main() -> None:
-    if len(sys.argv) < 2:
-        print("Usage: python bot.py <TOKEN_TELEGRAM> [admin_user_id]")
+    # Token: env var first (Render secret), argv fallback for local runs.
+    # NEVER hardcode it in the repo — the old token in render.yaml/Dockerfile
+    # was public on GitHub and must be revoked in @BotFather.
+    token = os.environ.get("TELEGRAM_BOT_TOKEN") or (sys.argv[1] if len(sys.argv) > 1 else None)
+    if not token:
+        print("Usage: TELEGRAM_BOT_TOKEN=YOUR_TOKEN python ai_monitor_bot.py [admin_user_id]")
+        print("   or: python ai_monitor_bot.py <TOKEN_TELEGRAM> [admin_user_id]")
         sys.exit(1)
+    admin_env = os.environ.get("ADMIN_USER_ID")
+    admin_id = int(admin_env) if admin_env else (int(sys.argv[2]) if len(sys.argv) > 2 else None)
 
-    token = sys.argv[1]
-    admin_id = int(sys.argv[2]) if len(sys.argv) > 2 else None
+    # Render free keep-alive: health server + self-ping, before polling starts.
+    start_keepalive()
 
     bot = AIMonitorBot(token, admin_id)
     application = bot.build_application()
-    # Initialize application (v22)
-    application.initialize()
-    # Set up job queue (periodic checks)
+    # Set up job queue (periodic checks); run_polling() does initialize/start.
     bot._setup_job_queue(application)
     application.run_polling()
 

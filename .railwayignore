@@ -1,0 +1,7 @@
+*.db
+*.log
+__pycache__/
+*.pyc
+.git/
+pantau/qa_riwayat.json
+pantau/terakhir.json
